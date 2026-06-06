@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Kayıp Ajan: 30x30 Dev Ada Kaçışı</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;}
+        canvas { display: block; }
+        
+        #hud { 
+            position: absolute; top: 20px; left: 20px; color: white; 
+            background: rgba(0,0,0,0.7); padding: 15px; border-radius: 10px; 
+            border: 2px solid #ecf0f1; font-size: 20px; z-index: 10;
+        }
+
+        .tamEkranArayuz {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(0,0,0,0.85); color: white;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 100; text-align: center;
+        }
+
+        h1 { font-size: 60px; margin-bottom: 10px; text-shadow: 2px 2px 4px #000; color: #f1c40f;}
+        p { font-size: 24px; margin-bottom: 40px; color: #ecf0f1; }
+
+        #baslaButonu {
+            padding: 15px 50px; font-size: 28px; font-weight: bold;
+            background-color: #2ecc71; color: white; border: none;
+            border-radius: 15px; cursor: pointer; transition: 0.3s;
+            box-shadow: 0px 5px 15px rgba(46, 204, 113, 0.4);
+        }
+
+        #baslaButonu:hover { background-color: #27ae60; transform: scale(1.1); }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+</head>
+<body>
+    
+    <div id="hud">
+        ❤️ Can: <span id="canGosterge">100</span><br>
+        ☔ Şemsiye: <span id="semsiyeGosterge">Kapalı</span><br>
+        🎯 Görev: <span id="gorevGosterge">Enerji Topla! (100/500)</span>
+    </div>
+
+    <div id="baslangicEkrani" class="tamEkranArayuz">
+        <h1>Kayıp Ajan: Ada Kaçışı</h1>
+        <p>Ajanın 500 enerji toplamasına ve sandala kaçmasına yardım et!<br><i>Yapay Zekâ (A*) rotayı kendi çizecektir.</i></p>
+        <button id="baslaButonu">OYUNU BAŞLAT</button>
+    </div>
+
+    <div id="bitisEkrani" class="tamEkranArayuz" style="display: none;">
+        <h1 id="bitisMesaji">HEDEFE ULAŞILDI!</h1>
+        <p id="bitisAltMesaj">Ajan başarıyla adadan kaçtı.</p>
+    </div>
+
+    <script>
+        // --- SES EFEKTLERİ KURULUMU ---
+        const sesYagmur = new Audio('https://actions.google.com/sounds/v1/weather/rain_heavy_loud.ogg');
+        sesYagmur.loop = true; // Yağmur sesi bitince tekrar başlasın
+        sesYagmur.volume = 0.4;
+
+        const sesSemsiye = new Audio('https://actions.google.com/sounds/v1/doors/wood_door_open.ogg'); // Açılma efekti
+        sesSemsiye.volume = 0.7;
+
+        const sesAlkis = new Audio('https://actions.google.com/sounds/v1/crowds/crowd_cheer.ogg'); // Alkış efekti
+        sesAlkis.volume = 0.8;
+
+        // --- 3D SAHNE KURULUMU ---
+        const sahne = new THREE.Scene();
+        sahne.background = new THREE.Color(0x87CEEB);
+        const kamera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 1000);
+        kamera.position.set(0, 35, 40); 
+        kamera.lookAt(0, 0, 0);
+        const motor = new THREE.WebGLRenderer({ antialias: true });
+        motor.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(motor.domElement);
+
+        const ortamIsigi = new THREE.AmbientLight(0xffffff, 0.6);
+        sahne.add(ortamIsigi);
+        const gunesIsigi = new THREE.DirectionalLight(0xffffff, 0.8);
+        gunesIsigi.position.set(15, 30, 15);
+        sahne.add(gunesIsigi);
+
+        const SATIR = 30, SUTUN = 30;
+        const xOff = -SUTUN/2 + 0.5, zOff = -SATIR/2 + 0.5;
+        const harita = [];
+
+        const ajanBaslangic = { x: 15, z: 15 };
+        const sandalHedef = { x: 28, z: 2 };
+
+        for(let z=0; z<SATIR; z++){
+            let satirDizisi = [];
+            for(let x=0; x<SUTUN; x++){
+                if(x===0 || x===SUTUN-1 || z===0 || z===SATIR-1) {
+                    satirDizisi.push(0); 
+                } else {
+                    let ajanaUzaklik = Math.abs(x - ajanBaslangic.x) + Math.abs(z - ajanBaslangic.z);
+                    let hedefeUzaklik = Math.abs(x - sandalHedef.x) + Math.abs(z - sandalHedef.z);
+                    if (ajanaUzaklik < 3 || hedefeUzaklik < 3) satirDizisi.push(1); 
+                    else if (Math.random() < 0.12) satirDizisi.push(2); 
+                    else satirDizisi.push(1); 
+                }
+            }
+            harita.push(satirDizisi);
+        }
+
+        const matDeniz = new THREE.MeshLambertMaterial({color: 0x1E90FF});
+        const matKum = new THREE.MeshLambertMaterial({color: 0xEED6AF});
+        const geoZemin = new THREE.BoxGeometry(1, 0.5, 1);
+
+        for(let z=0; z<SATIR; z++){
+            for(let x=0; x<SUTUN; x++){
+                let v = harita[z][x];
+                let b = new THREE.Mesh(geoZemin, v===0 ? matDeniz : matKum);
+                b.position.set(x+xOff, v===0 ? -0.2 : 0, z+zOff);
+                sahne.add(b);
+                if(v===2){
+                    let g = new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.2,2,8), new THREE.MeshLambertMaterial({color:0x8B4513}));
+                    g.position.set(x+xOff, 1.25, z+zOff); sahne.add(g);
+                    let y = new THREE.Mesh(new THREE.ConeGeometry(0.8,1,8), new THREE.MeshLambertMaterial({color:0x228B22}));
+                    y.position.set(x+xOff, 2.75, z+zOff); sahne.add(y);
+                }
+            }
+        }
+
+        let ajan = { x: ajanBaslangic.x, z: ajanBaslangic.z, can: 100, semsiye: false };
+        const m_ajan = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.5, 16), new THREE.MeshLambertMaterial({color:0xFF0000}));
+        m_ajan.position.set(ajan.x+xOff, 0.75, ajan.z+zOff);
+        sahne.add(m_ajan);
+
+        const m_semsiye = new THREE.Mesh(new THREE.ConeGeometry(1.0, 0.6, 16), new THREE.MeshLambertMaterial({color:0x0000FF}));
+        m_semsiye.position.set(0, 1.1, 0); 
+        m_semsiye.visible = false;
+        m_ajan.add(m_semsiye); 
+
+        const m_hedef = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.6, 1.8), new THREE.MeshLambertMaterial({color:0x8B4513}));
+        m_hedef.position.set(sandalHedef.x+xOff, 0.3, sandalHedef.z+zOff);
+        sahne.add(m_hedef);
+
+        let esyalar = [];
+        for(let i=0; i<120; i++){
+            let ex, ez, ustUsteBindiMi;
+            do {
+                ex = Math.floor(Math.random()*SUTUN); ez = Math.floor(Math.random()*SATIR);
+                ustUsteBindiMi = esyalar.some(e => e.x === ex && e.z === ez);
+            } while( harita[ez][ex] !== 1 || (ex===ajan.x && ez===ajan.z) || (ex===sandalHedef.x && ez===sandalHedef.z) || ustUsteBindiMi );
+            
+            let tip = Math.random()>0.5 ? 'meyve' : 'cop';
+            let mesh = new THREE.Mesh(
+                tip==='meyve' ? new THREE.SphereGeometry(0.3,16,16) : new THREE.BoxGeometry(0.5,0.5,0.5),
+                new THREE.MeshLambertMaterial({color: tip==='meyve'?0xFFFF00:0x808080})
+            );
+            mesh.position.set(ex+xOff, 0.4, ez+zOff);
+            sahne.add(mesh);
+            esyalar.push({x:ex, z:ez, tip:tip, mesh:mesh});
+        }
+
+        let yagmurGeo = new THREE.BufferGeometry();
+        let yP = [];
+        for(let i=0; i<4000; i++) { yP.push( (Math.random()-0.5)*50, Math.random()*30, (Math.random()-0.5)*50 ); }
+        yagmurGeo.setAttribute('position', new THREE.Float32BufferAttribute(yP, 3));
+        let yagmurMat = new THREE.PointsMaterial({color: 0xaaaaaa, size: 0.1, transparent: true});
+        let yagmur = new THREE.Points(yagmurGeo, yagmurMat);
+        yagmur.visible = false; 
+        sahne.add(yagmur);
+
+        // --- HAVA DURUMU DÖNGÜSÜ ---
+        let hava = 'Gunesli';
+        let havaDongusu; // Butona basılınca başlatılacak
+
+        function havaDurumunuDegistir() {
+            hava = Math.random()>0.5 ? 'Yagmurlu' : 'Gunesli';
+            if(hava === 'Yagmurlu'){
+                sahne.background.setHex(0x555555); ortamIsigi.intensity=0.3; yagmur.visible=true;
+                sesYagmur.play().catch(e=>console.log("Ses oynatma hatası:", e)); // Yağmur sesini başlat
+            } else {
+                sahne.background.setHex(0x87CEEB); ortamIsigi.intensity=0.6; yagmur.visible=false;
+                sesYagmur.pause(); // Yağmur sesini durdur
+            }
+        }
+
+        function gecerli(x, z) { return x>=0 && x<SUTUN && z>=0 && z<SATIR && harita[z][x]===1; }
+        function h(x1,z1,x2,z2) { return Math.abs(x1-x2)+Math.abs(z1-z2); }
+
+        function aYildiz(bx, bz, hx, hz) {
+            let acik = [{x:bx, z:bz, g:0, f:0, p:null}], kapali = [];
+            while(acik.length > 0){
+                acik.sort((a,b)=>a.f-b.f);
+                let an = acik.shift();
+                if(an.x===hx && an.z===hz){
+                    let yol=[], g=an;
+                    while(g.p){ yol.push({x:g.x, z:g.z}); g=g.p; }
+                    return yol.reverse();
+                }
+                kapali.push(an);
+                let komsular = [{x:an.x,z:an.z-1},{x:an.x,z:an.z+1},{x:an.x-1,z:an.z},{x:an.x+1,z:an.z}];
+                for(let k of komsular){
+                    if(!gecerli(k.x,k.z) || kapali.find(c=>c.x===k.x && c.z===k.z)) continue;
+                    let e = esyalar.find(es=>es.x===k.x && es.z===k.z);
+                    if(e && e.tip==='cop') continue; 
+                    let maliyet = (e && e.tip==='meyve') ? 0 : 1; 
+                    let g = an.g + maliyet, f = g + h(k.x,k.z,hx,hz);
+                    let aD = acik.find(c=>c.x===k.x && c.z===k.z);
+                    if(aD && g>=aD.g) continue;
+                    if(!aD) acik.push({x:k.x, z:k.z, g:g, f:f, p:an});
+                    else { aD.g=g; aD.f=f; aD.p=an; }
+                }
+            } return [];
+        }
+
+        const KACIS_CANI = 500;
+        let oyunDongusu;
+
+        function adimAt() {
+            if(ajan.can<=0) { 
+                clearInterval(oyunDongusu); clearInterval(havaDongusu); sesYagmur.pause();
+                document.getElementById('bitisMesaji').innerText = "GÖREV BAŞARISIZ!";
+                document.getElementById('bitisMesaji').style.color = "#e74c3c";
+                document.getElementById('bitisAltMesaj').innerText = "Ajanın enerjisi tükendi ve adada mahsur kaldı.";
+                document.getElementById('bitisEkrani').style.display = 'flex'; 
+                return; 
+            }
+
+            if(ajan.x===sandalHedef.x && ajan.z===sandalHedef.z && ajan.can >= KACIS_CANI) { 
+                clearInterval(oyunDongusu); clearInterval(havaDongusu); sesYagmur.pause();
+                
+                sesAlkis.play().catch(e=>console.log("Ses oynatma hatası:", e)); // ALKIŞ SESİ!
+
+                document.getElementById('bitisMesaji').innerText = "HEDEFE ULAŞILDI!";
+                document.getElementById('bitisMesaji').style.color = "#2ecc71"; 
+                document.getElementById('bitisAltMesaj').innerText = `Tebrikler! Ajan ${ajan.can} enerji ile sandala bindi.`;
+                document.getElementById('bitisEkrani').style.display = 'flex'; 
+                
+                var duration = 3 * 1000;
+                var animationEnd = Date.now() + duration;
+                var defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 200 };
+
+                var interval = setInterval(function() {
+                    var timeLeft = animationEnd - Date.now();
+                    if (timeLeft <= 0) { return clearInterval(interval); }
+                    var particleCount = 50 * (timeLeft / duration);
+                    confetti(Object.assign({}, defaults, { particleCount, origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 } }));
+                    confetti(Object.assign({}, defaults, { particleCount, origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 } }));
+                }, 250);
+                return; 
+            }
+
+            if(hava==='Yagmurlu' && !ajan.semsiye){
+                ajan.semsiye=true; ajan.can-=1; m_semsiye.visible = true; 
+                document.getElementById('semsiyeGosterge').innerText="Açık ☂️";
+                sesSemsiye.play().catch(e=>console.log("Ses oynatma hatası:", e)); // ŞEMSİYE AÇILMA SESİ
+                return;
+            } else if(hava==='Gunesli' && ajan.semsiye){
+                ajan.semsiye=false; ajan.can-=1; m_semsiye.visible = false; 
+                document.getElementById('semsiyeGosterge').innerText="Kapalı";
+                return;
+            }
+
+            let anlikHedef = sandalHedef; 
+            let yol = [];
+            let meyveler = esyalar.filter(e => e.tip === 'meyve');
+            
+            if (ajan.can < KACIS_CANI) {
+                if(meyveler.length > 0) {
+                    document.getElementById('gorevGosterge').innerText = "Enerji Topla! (" + ajan.can + "/500)";
+                    meyveler.sort((a,b) => h(ajan.x, ajan.z, a.x, a.z) - h(ajan.x, ajan.z, b.x, b.z));
+                    for(let m of meyveler) {
+                        yol = aYildiz(ajan.x, ajan.z, m.x, m.z);
+                        if(yol.length > 0) { anlikHedef = {x: m.x, z: m.z}; break; }
+                    }
+                } else {
+                    document.getElementById('gorevGosterge').innerText = "Meyve Kalmadı!";
+                }
+            } else {
+                document.getElementById('gorevGosterge').innerText = "Motor Çalıştı, Sandala Kaç!";
+                yol = aYildiz(ajan.x, ajan.z, sandalHedef.x, sandalHedef.z);
+            }
+
+            let ceza = (hava==='Yagmurlu' && !ajan.semsiye) ? 5 : 1;
+            if(yol.length > 0){
+                ajan.x = yol[0].x; ajan.z = yol[0].z;
+                m_ajan.position.set(ajan.x+xOff, 0.75, ajan.z+zOff);
+                ajan.can -= ceza;
+
+                for(let i=0; i<esyalar.length; i++){
+                    if(esyalar[i].x===ajan.x && esyalar[i].z===ajan.z){
+                        ajan.can += (esyalar[i].tip==='meyve'?20:0); 
+                        sahne.remove(esyalar[i].mesh);
+                        esyalar.splice(i,1); break;
+                    }
+                }
+                document.getElementById('canGosterge').innerText=ajan.can;
+            }
+        }
+        
+        document.getElementById('baslaButonu').addEventListener('click', () => {
+            document.getElementById('baslangicEkrani').style.display = 'none';
+            oyunDongusu = setInterval(adimAt, 150);
+            havaDongusu = setInterval(havaDurumunuDegistir, 4000); // Hava durumu döngüsü de butona basınca başlar
+        });
+
+        function randomInRange(min, max) { return Math.random() * (max - min) + min; }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(yagmur.visible){
+                let p = yagmurGeo.attributes.position.array;
+                for(let i=1; i<p.length; i+=3){
+                    p[i] -= 0.4; if(p[i] < 0) p[i] = 30; 
+                }
+                yagmurGeo.attributes.position.needsUpdate = true;
+            }
+            motor.render(sahne, kamera);
+        }
+        animate();
+
+        window.addEventListener('resize', ()=>{
+            kamera.aspect = window.innerWidth/window.innerHeight;
+            kamera.updateProjectionMatrix();
+            motor.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
